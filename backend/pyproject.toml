@@ -22,6 +22,10 @@ dependencies = [
     "loguru<1.0.0,>=0.7.2",
     "psycopg2-binary>=2.9.10",
     "pyrefly>=0.22.1",
+    # Browser automation with Playwright
+    "playwright<2.0.0,>=1.40.0",
+    # Undetected browser automation with Patchright
+    "patchright>=1.40.0,<2.0.0",
 ]
 
 [tool.uv]

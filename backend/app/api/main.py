@@ -9,7 +9,7 @@ from fastapi import APIRouter
 
 # APIRoute is not used in this module
 # Removed login, users routes as per microservice architecture
-from app.api.routes import pages, private, utils
+from app.api.routes import automation, pages, private, utils
 from app.core.config import settings
 
 # No prefix here since main.py already adds the /api/v1 prefix
@@ -25,3 +25,6 @@ api_router.include_router(pages.router)
 if settings.ENVIRONMENT == "local":
     # Private router already has its own prefix and tags, so we don't add them again
     api_router.include_router(private.router)
+    
+# Automation router for browser automation functionality
+api_router.include_router(automation.router)
