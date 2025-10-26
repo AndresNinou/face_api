@@ -26,6 +26,7 @@ dependencies = [
     "playwright<2.0.0,>=1.40.0",
     # Undetected browser automation with Patchright
     "patchright>=1.40.0,<2.0.0",
+    "webdriver-manager>=4.0.2",
 ]
 
 [tool.uv]

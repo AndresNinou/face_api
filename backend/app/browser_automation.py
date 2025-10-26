@@ -3,7 +3,7 @@ Browser automation module using Patchright for undetected browser automation.
 Provides functionality to upload images to Lenso.ai and extract search results.
 """
 
-import os
+from pathlib import Path
 from typing import Any
 
 from patchright.async_api import async_playwright
@@ -124,7 +124,8 @@ class BrowserAutomation:
         """
         try:
             # Validate file exists
-            if not os.path.exists(file_path):
+            file_path_obj = Path(file_path)
+            if not file_path_obj.exists():
                 raise FileNotFoundError(f"File not found: {file_path}")
                 
             # Wait for file input (don't require visibility)
@@ -135,7 +136,7 @@ class BrowserAutomation:
                 
             # Upload the file (works even if input is hidden)
             await file_input.set_input_files(file_path)
-            logger.info(f"File uploaded successfully: {os.path.basename(file_path)}")
+            logger.info(f"File uploaded successfully: {file_path_obj.name}")
             return True
             
         except Exception as e:

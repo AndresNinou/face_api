@@ -10,7 +10,7 @@ from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, Uploa
 from pydantic import BaseModel, Field
 
 from app.core.log_config import logger
-from app.lenso_automation import LensoAutomation, upload_image_to_lenso
+from app.lenso_automation import LensoAutomation, extract_urls_from_results, upload_image_to_lenso
 
 router = APIRouter(prefix="/automation", tags=["automation"])
 
@@ -28,7 +28,32 @@ class ImageUploadResponse(BaseModel):
     image_urls: list[str] = Field(default=[], description="List of result image URLs")
     count: int = Field(default=0, description="Number of results found")
     message: str = Field(default="", description="Status message")
+    search_url: str | None = Field(default=None, description="URL of the generated search results page")
     metadata: dict[str, Any] | None = Field(default=None, description="Additional metadata")
+
+
+class ExtractUrlsRequest(BaseModel):
+    """Request model for extracting URLs from a Lenso.ai results page."""
+    results_url: str = Field(..., description="URL of the Lenso.ai results page")
+    headless: bool = Field(True, description="Run browser in headless mode")
+    max_urls: int = Field(1, description="Maximum number of URLs to extract")
+
+
+class ExtractedUrl(BaseModel):
+    """Model for a single extracted URL result."""
+    domain: str = Field(..., description="Domain name of the result")
+    title: str = Field(..., description="Title of the result")
+    url: str = Field(..., description="Extracted URL")
+    image_url: str = Field(..., description="Image URL associated with the result")
+
+
+class ExtractUrlsResponse(BaseModel):
+    """Response model for URL extraction results."""
+    success: bool = Field(..., description="Whether the extraction was successful")
+    urls: list[ExtractedUrl] = Field(default=[], description="List of extracted URLs")
+    count: int = Field(default=0, description="Number of URLs extracted")
+    message: str = Field(default="", description="Status message")
+    results_url: str | None = Field(default=None, description="URL of the results page that was processed")
 
 
 class BrowserSessionRequest(BaseModel):
@@ -61,7 +86,7 @@ async def upload_image_by_path(request: ImageUploadRequest) -> ImageUploadRespon
             )
             
         # Perform the upload and search
-        image_urls = await upload_image_to_lenso(
+        result = await upload_image_to_lenso(
             image_path=request.image_path,
             headless=request.headless,
             wait_time=request.wait_time
@@ -69,9 +94,10 @@ async def upload_image_by_path(request: ImageUploadRequest) -> ImageUploadRespon
         
         return ImageUploadResponse(
             success=True,
-            image_urls=image_urls,
-            count=len(image_urls),
-            message=f"Successfully found {len(image_urls)} results"
+            image_urls=result.get("image_urls", []),
+            count=result.get("count", 0),
+            message=f"Successfully found {result.get('count', 0)} results",
+            search_url=result.get("search_url")
         )
         
     except FileNotFoundError as e:
@@ -139,7 +165,7 @@ async def upload_image_file(
         background_tasks.add_task(cleanup_temp_file, temp_file_path)
         
         # Perform the upload and search
-        image_urls = await upload_image_to_lenso(
+        result = await upload_image_to_lenso(
             image_path=temp_file_path,
             headless=headless,
             wait_time=wait_time
@@ -147,9 +173,10 @@ async def upload_image_file(
         
         return ImageUploadResponse(
             success=True,
-            image_urls=image_urls,
-            count=len(image_urls),
-            message=f"Successfully found {len(image_urls)} results"
+            image_urls=result.get("image_urls", []),
+            count=result.get("count", 0),
+            message=f"Successfully found {result.get('count', 0)} results",
+            search_url=result.get("search_url")
         )
         
     except HTTPException:
@@ -248,7 +275,7 @@ async def upload_image_with_session(
             temp_file.write(file_content)
             
         # Perform the upload and search using existing session
-        image_urls = await automation.upload_image_to_lenso(
+        result = await automation.upload_image_to_lenso(
             image_path=temp_file_path,
             wait_time=wait_time
         )
@@ -261,9 +288,10 @@ async def upload_image_with_session(
         
         return ImageUploadResponse(
             success=True,
-            image_urls=image_urls,
-            count=len(image_urls),
-            message=f"Successfully found {len(image_urls)} results",
+            image_urls=result.get("image_urls", []),
+            count=result.get("count", 0),
+            message=f"Successfully found {result.get('count', 0)} results",
+            search_url=result.get("search_url"),
             metadata=metadata
         )
         
@@ -327,6 +355,62 @@ async def list_active_sessions() -> dict[str, list[str]]:
         Dictionary with list of active session IDs
     """
     return {"active_sessions": list(active_sessions.keys())}
+
+
+@router.post("/extract-urls", response_model=ExtractUrlsResponse)
+async def extract_urls_from_results_page(request: ExtractUrlsRequest) -> ExtractUrlsResponse:
+    """
+    Extract URLs from a Lenso.ai results page without uploading an image.
+    
+    Args:
+        request: Extract URLs request with results URL and options
+        
+    Returns:
+        ExtractUrlsResponse with extracted URLs or error message
+    """
+    try:
+        # Validate the URL format
+        if not request.results_url.startswith("https://lenso.ai"):
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid URL. Must be a valid Lenso.ai results URL"
+            )
+            
+        # Perform the URL extraction
+        result = await extract_urls_from_results(
+            results_url=request.results_url,
+            headless=request.headless,
+            max_urls=request.max_urls
+        )
+        
+        # Convert the result to our response model
+        extracted_urls = [
+            ExtractedUrl(
+                domain=url_data.get("domain", ""),
+                title=url_data.get("title", ""),
+                url=url_data.get("url", ""),
+                image_url=url_data.get("image_url", "")
+            )
+            for url_data in result.get("urls", [])
+        ]
+        
+        return ExtractUrlsResponse(
+            success=True,
+            urls=extracted_urls,
+            count=result.get("count", 0),
+            message=f"Successfully extracted {result.get('count', 0)} URLs",
+            results_url=result.get("results_url")
+        )
+        
+    except HTTPException:
+        raise
+        
+    except Exception as e:
+        logger.error(f"Error extracting URLs: {e}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to extract URLs: {e!s}"
+        ) from e
 
 
 async def cleanup_temp_file(file_path: str) -> None:
